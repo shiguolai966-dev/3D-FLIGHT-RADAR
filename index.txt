@@ -1,0 +1,1551 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Global 3D Live Flight Radar - 3D地球儀リアルタイムフライトレーダー</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Three.js & Globe.gl (APIキー不要で美しい3D地球儀を描画) -->
+  <script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
+  <script src="https://unpkg.com/globe.gl@2.32.1/dist/globe.gl.min.js"></script>
+  <!-- Google Fonts: Inter & Noto Sans JP -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
+
+  <style>
+    body {
+      font-family: 'Inter', 'Noto Sans JP', sans-serif;
+      background-color: #030712;
+      color: #f8fafc;
+      overflow: hidden;
+      margin: 0;
+      padding: 0;
+      touch-action: none; /* スマホでのピンチズームやスワイプを3D地球儀に最適化 */
+    }
+
+    #globe-container {
+      width: 100vw;
+      height: 100dvh; /* モバイルブラウザのアドレスバーを考慮した高さ */
+      cursor: grab;
+    }
+
+    #globe-container:active {
+      cursor: grabbing;
+    }
+
+    /* 空港HTMLピンラベル（日本語文字化け完全防止＆高視認性） */
+    .airport-pin-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 8px;
+      border-radius: 9999px;
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid rgba(56, 189, 248, 0.65);
+      color: #f8fafc;
+      font-family: 'Inter', 'Noto Sans JP', sans-serif;
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55);
+      transform: translate(-50%, -135%);
+      pointer-events: none;
+      user-select: none;
+    }
+
+    .airport-pin-badge.origin {
+      border-color: rgba(251, 191, 36, 0.8);
+    }
+
+    .airport-pin-badge.dest {
+      border-color: rgba(244, 63, 94, 0.85);
+    }
+
+    .airport-pin-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 9999px;
+      flex-shrink: 0;
+    }
+
+    /* カスタムスクロールバー */
+    ::-webkit-scrollbar {
+      width: 5px;
+    }
+    ::-webkit-scrollbar-track {
+      background: rgba(15, 23, 42, 0.6);
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(56, 189, 248, 0.4);
+      border-radius: 9999px;
+    }
+  </style>
+</head>
+<body class="w-screen h-[100dvh] relative select-none bg-gray-950 overflow-hidden">
+
+  <!-- 3D地球儀コンテナ -->
+  <div id="globe-container"></div>
+
+  <!-- トップヘッダー・コントロールバー（スマホ対応・折りたたみ可能） -->
+  <header class="fixed top-2.5 left-2.5 right-2.5 sm:top-4 sm:left-4 sm:right-4 z-50 pointer-events-none flex flex-col lg:flex-row justify-between items-stretch lg:items-center gap-2 sm:gap-3">
+    
+    <!-- アプリタイトル & ステータスバッジ & スマホ用メニュー開閉ボタン -->
+    <div class="pointer-events-auto bg-slate-900/85 backdrop-blur-md border border-slate-700/70 rounded-2xl px-3.5 py-2 sm:px-4 sm:py-2.5 shadow-2xl flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2.5 sm:gap-3 min-w-0">
+        <div class="relative flex-shrink-0 flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-sky-500/20 border border-sky-400/40 text-sky-400">
+          <svg class="w-4 h-4 sm:w-5 sm:h-5 animate-pulse" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3.055 11H5a2 2 0 012 2v1a2 2 0 002 2 2 2 0 012 2v2.945M8 3.935V5.5A2.5 2.5 0 0010.5 8h.5a2 2 0 012 2 2 2 0 104 0 2 2 0 012-2h1.064M15 20.488V18a2 2 0 012-2h3.064M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+          </svg>
+          <span id="status-dot" class="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-slate-900"></span>
+        </div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-1.5 sm:gap-2">
+            <h1 class="text-xs sm:text-base font-bold tracking-tight text-white truncate">3D FLIGHT RADAR</h1>
+            <span id="data-source-badge" class="flex-shrink-0 text-[9px] sm:text-[10px] font-semibold px-1.5 sm:px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+              LIVE API
+            </span>
+          </div>
+          <p class="text-[10px] sm:text-[11px] text-slate-400 flex items-center gap-1.5 truncate">
+            <span>飛行中: <strong id="plane-count" class="text-sky-400 font-semibold">0</strong> 機</span>
+            <span>•</span>
+            <span id="last-updated">接続中...</span>
+          </p>
+        </div>
+      </div>
+
+      <!-- スマホ用フィルター開閉トグルボタン -->
+      <button
+        id="mobile-menu-toggle"
+        aria-label="検索・メニューを開閉"
+        class="lg:hidden flex-shrink-0 p-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-slate-200 transition active:scale-95"
+      >
+        <svg id="menu-icon-open" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+        </svg>
+        <svg id="menu-icon-close" class="w-4 h-4 hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+        </svg>
+      </button>
+    </div>
+
+    <!-- 検索 & クイックジャンプ & 地球スタイル切替（スマホでは折りたたみ可能） -->
+    <div
+      id="controls-container"
+      class="pointer-events-auto hidden lg:flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2 bg-slate-900/90 lg:bg-transparent backdrop-blur-md lg:backdrop-blur-none p-2.5 lg:p-0 rounded-2xl border border-slate-700/70 lg:border-none shadow-2xl lg:shadow-none"
+    >
+      <!-- 便名・空港・国名検索 -->
+      <div class="relative flex-1 sm:flex-initial">
+        <input
+          type="text"
+          id="search-input"
+          placeholder="便名・空港・国名 (例: JAL, HND, 東京)"
+          class="w-full sm:w-56 bg-slate-800/90 lg:bg-slate-900/85 backdrop-blur-md border border-slate-700/70 focus:border-sky-400 rounded-xl pl-9 pr-3 py-2.5 sm:py-2 text-xs text-white placeholder-slate-400 outline-none shadow-lg transition"
+        />
+        <svg class="w-4 h-4 text-slate-400 absolute left-3 top-3 sm:top-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+        </svg>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <!-- 地域クイックジャンプ -->
+        <select
+          id="region-select"
+          aria-label="地域を選択"
+          class="flex-1 sm:flex-initial bg-slate-800/90 lg:bg-slate-900/85 backdrop-blur-md border border-slate-700/70 hover:border-slate-500 rounded-xl px-3 py-2.5 sm:py-2 text-xs text-slate-200 outline-none shadow-lg cursor-pointer transition"
+        >
+          <option value="japan">🇯🇵 日本・東アジア</option>
+          <option value="europe">🇪🇺 ヨーロッパ</option>
+          <option value="usa">🇺🇸 北米</option>
+          <option value="mideast">🇦🇪 中東ハブ</option>
+          <option value="world">🌍 地球全体 (回転)</option>
+        </select>
+
+        <!-- 空港発着ボードを開くボタン -->
+        <button
+          id="airport-board-toggle-btn"
+          title="空港を指定して発着予定・離陸済便を確認"
+          class="bg-indigo-500/25 hover:bg-indigo-500/40 backdrop-blur-md border border-indigo-400/50 text-indigo-200 font-semibold rounded-xl px-3 py-2.5 sm:py-2 text-xs shadow-lg flex items-center justify-center gap-1.5 transition cursor-pointer active:scale-95"
+        >
+          <span>🛫</span>
+          <span>空港発着</span>
+        </button>
+
+        <!-- 地球の見た目切替（昼の衛星地球 / 夜の夜景地球） -->
+        <button
+          id="theme-toggle-btn"
+          title="昼の地球 / 夜景の地球を切替"
+          class="bg-slate-800/90 lg:bg-slate-900/85 hover:bg-slate-800 backdrop-blur-md border border-slate-700/70 text-slate-200 font-medium rounded-xl px-3 py-2.5 sm:py-2 text-xs shadow-lg flex items-center justify-center gap-1.5 transition cursor-pointer"
+        >
+          <span id="theme-icon">🛰️</span>
+          <span id="theme-label">衛星地球</span>
+        </button>
+
+        <!-- 手動更新ボタン -->
+        <button
+          id="refresh-btn"
+          title="最新データに更新"
+          class="bg-sky-500 hover:bg-sky-400 active:scale-95 text-slate-950 font-semibold rounded-xl px-3.5 py-2.5 sm:py-2 text-xs shadow-lg shadow-sky-500/20 flex items-center justify-center gap-1.5 transition cursor-pointer"
+        >
+          <svg id="refresh-icon" class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+          </svg>
+          <span>更新</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- 空港別フライト発着案内ボード（DEPARTURES / ARRIVALS） -->
+  <aside
+    id="airport-board-panel"
+    class="fixed top-16 sm:top-20 left-2.5 right-2.5 sm:left-4 sm:right-auto sm:w-[420px] z-50 bg-slate-900/95 backdrop-blur-xl border border-slate-700/80 rounded-2xl shadow-2xl transform -translate-x-[120%] transition-transform duration-300 ease-out flex flex-col max-h-[75dvh]"
+  >
+    <!-- ヘッダー & 空港選択 -->
+    <div class="p-3.5 border-b border-slate-800 flex flex-col gap-2.5">
+      <div class="flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <span class="px-2 py-0.5 text-[10px] font-bold rounded-md bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">AIRPORT BOARD</span>
+          <h2 class="text-sm sm:text-base font-bold text-white">空港発着スケジュール</h2>
+        </div>
+        <button
+          id="close-airport-board-btn"
+          aria-label="空港発着ボードを閉じる"
+          class="p-1.5 rounded-xl bg-slate-800/90 hover:bg-slate-700 text-slate-400 hover:text-white transition cursor-pointer active:scale-95"
+        >
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <!-- 空港ドロップダウン -->
+      <div class="flex items-center gap-2">
+        <select
+          id="airport-board-select"
+          aria-label="発着案内を表示する空港を選択"
+          class="flex-1 bg-slate-800 border border-slate-700 focus:border-indigo-400 rounded-xl px-3 py-2 text-xs font-semibold text-white outline-none cursor-pointer"
+        ></select>
+        <button
+          id="focus-airport-btn"
+          title="地球儀でこの空港へ移動"
+          class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-sky-300 font-semibold transition cursor-pointer active:scale-95 whitespace-nowrap"
+        >
+          📍 地図表示
+        </button>
+      </div>
+
+      <!-- 出発便 / 到着便 切替タブ & ステータスフィルター -->
+      <div class="flex items-center justify-between gap-2 pt-0.5">
+        <div class="grid grid-cols-2 gap-1 bg-slate-800/80 p-1 rounded-xl flex-1">
+          <button
+            id="tab-departures"
+            class="py-1.5 px-2 rounded-lg text-xs font-bold bg-indigo-500 text-white shadow transition cursor-pointer"
+          >
+            🛫 出発便 (DEP)
+          </button>
+          <button
+            id="tab-arrivals"
+            class="py-1.5 px-2 rounded-lg text-xs font-bold text-slate-400 hover:text-white transition cursor-pointer"
+          >
+            🛬 到着便 (ARR)
+          </button>
+        </div>
+        <select
+          id="board-status-filter"
+          aria-label="ステータス絞り込み"
+          class="bg-slate-800 border border-slate-700 rounded-xl px-2.5 py-1.5 text-[11px] text-slate-200 outline-none cursor-pointer"
+        >
+          <option value="all">すべて表示</option>
+          <option value="airborne">離陸済・飛行中</option>
+          <option value="scheduled">これから離陸・予定</option>
+        </select>
+      </div>
+    </div>
+
+    <!-- フライト一覧リスト -->
+    <div id="airport-board-list" class="p-2.5 overflow-y-auto flex-1 space-y-2">
+      <!-- JavaScriptで動的に生成 -->
+    </div>
+
+    <!-- フッター注記 -->
+    <div class="px-3.5 py-2 border-t border-slate-800/80 text-[10px] text-slate-400 flex items-center justify-between">
+      <span>※飛行中便をタップすると3D地球儀で追跡できます</span>
+      <span id="board-flight-count" class="text-indigo-300 font-semibold">0 便</span>
+    </div>
+  </aside>
+
+  <!-- 選択中の航空機詳細パネル（スマホでは下部にぴったりフィット、PCでは右下に表示） -->
+  <aside
+    id="flight-detail-panel"
+    class="fixed bottom-2.5 left-2.5 right-2.5 sm:bottom-4 sm:left-auto sm:right-4 sm:w-96 z-50 bg-slate-900/95 backdrop-blur-xl border border-slate-700/80 rounded-2xl p-3.5 sm:p-4 shadow-2xl transform translate-y-[150%] transition-transform duration-300 ease-out max-h-[65dvh] overflow-y-auto"
+  >
+    <!-- 便名・航空会社ヘッダー -->
+    <div class="flex items-start justify-between border-b border-slate-800 pb-2.5 mb-3">
+      <div>
+        <div class="flex items-center gap-2">
+          <span class="px-2 py-0.5 text-[10px] font-bold rounded-md bg-sky-500/20 text-sky-300 border border-sky-500/30">FLIGHT</span>
+          <h2 id="detail-callsign" class="text-base sm:text-lg font-bold text-white tracking-wider">---</h2>
+          <span id="detail-route-type" class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">推定航路</span>
+        </div>
+        <p id="detail-country" class="text-[11px] text-slate-400 mt-0.5">登録国: ---</p>
+      </div>
+      <button
+        id="close-detail-btn"
+        aria-label="詳細を閉じる"
+        class="p-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 text-slate-400 hover:text-white transition cursor-pointer active:scale-95"
+      >
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+        </svg>
+      </button>
+    </div>
+
+    <!-- 出発地 ➔ 到着地 ＆ 出発時刻・到着予定時刻カード -->
+    <div class="bg-slate-800/75 rounded-xl p-3 border border-slate-700/60 mb-3">
+      <div class="flex items-center justify-between gap-2">
+        <!-- 出発地 -->
+        <div class="text-left flex-1 min-w-0">
+          <span class="text-[10px] text-slate-400 block">出発 (ORIGIN)</span>
+          <span id="detail-origin-code" class="text-lg sm:text-xl font-extrabold text-white tracking-tight block">---</span>
+          <span id="detail-origin-city" class="text-[11px] text-slate-300 truncate block">---</span>
+          <span id="detail-dep-time" class="text-xs font-semibold text-amber-300 mt-1 block">発 --:--</span>
+        </div>
+
+        <!-- 飛行ルート進捗インジケーター -->
+        <div class="flex flex-col items-center justify-center px-1 flex-shrink-0 w-24 sm:w-28">
+          <span id="detail-duration" class="text-[10px] text-slate-400 mb-1">所要 約--時間</span>
+          <div class="w-full flex items-center gap-1">
+            <span class="w-2 h-2 rounded-full bg-amber-400 flex-shrink-0"></span>
+            <div class="flex-1 h-1.5 bg-slate-700 rounded-full overflow-hidden relative">
+              <div id="detail-progress-bar" class="h-full bg-gradient-to-r from-amber-400 to-sky-400 rounded-full transition-all duration-500" style="width: 50%"></div>
+            </div>
+            <span class="w-2 h-2 rounded-full bg-sky-400 flex-shrink-0"></span>
+          </div>
+          <span id="detail-remaining" class="text-[10px] text-sky-300 mt-1">残り約 --分</span>
+        </div>
+
+        <!-- 到着地 -->
+        <div class="text-right flex-1 min-w-0">
+          <span class="text-[10px] text-slate-400 block">到着予定 (DEST)</span>
+          <span id="detail-dest-code" class="text-lg sm:text-xl font-extrabold text-white tracking-tight block">---</span>
+          <span id="detail-dest-city" class="text-[11px] text-slate-300 truncate block">---</span>
+          <span id="detail-arr-time" class="text-xs font-semibold text-sky-300 mt-1 block">着 --:--</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- フライトテレメトリデータグリッド -->
+    <div class="grid grid-cols-3 gap-2 text-xs">
+      <div class="bg-slate-800/50 rounded-xl p-2 border border-slate-700/50">
+        <span class="text-[10px] text-slate-400 block">高度</span>
+        <span id="detail-altitude" class="text-xs sm:text-sm font-semibold text-sky-300 mt-0.5 block">--- m</span>
+      </div>
+      <div class="bg-slate-800/50 rounded-xl p-2 border border-slate-700/50">
+        <span class="text-[10px] text-slate-400 block">対地速度</span>
+        <span id="detail-speed" class="text-xs sm:text-sm font-semibold text-emerald-300 mt-0.5 block">--- km/h</span>
+      </div>
+      <div class="bg-slate-800/50 rounded-xl p-2 border border-slate-700/50">
+        <span class="text-[10px] text-slate-400 block">機首方位</span>
+        <span id="detail-heading" class="text-xs sm:text-sm font-semibold text-amber-300 mt-0.5 block">--- °</span>
+      </div>
+    </div>
+
+    <!-- フッター座標 & 追跡ボタン -->
+    <div class="mt-3 pt-2.5 border-t border-slate-800/80 flex items-center justify-between text-[11px] text-slate-400">
+      <span id="detail-coords" class="font-mono text-[10px] sm:text-[11px]">緯度: -- / 経度: --</span>
+      <button
+        id="track-plane-btn"
+        class="px-3 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 text-sky-300 font-semibold transition cursor-pointer active:scale-95"
+      >
+        機体を追跡
+      </button>
+    </div>
+  </aside>
+
+  <!-- 操作ガイド & 高度凡例（PCは左下、スマホは詳細パネル非表示時のみコンパクトに表示） -->
+  <div id="bottom-legend" class="fixed bottom-2.5 left-2.5 right-2.5 sm:right-auto sm:bottom-4 sm:left-4 z-40 flex flex-col gap-1 bg-slate-900/80 backdrop-blur-md border border-slate-800 rounded-xl px-3 py-2 text-[10px] sm:text-[11px] text-slate-300 shadow-lg pointer-events-none">
+    <div class="flex items-center justify-between sm:justify-start gap-2 sm:gap-3">
+      <span class="font-semibold text-slate-400">高度:</span>
+      <span class="flex items-center gap-1"><i class="w-2 h-2 rounded-full bg-amber-400 inline-block"></i>低空</span>
+      <span class="flex items-center gap-1"><i class="w-2 h-2 rounded-full bg-emerald-400 inline-block"></i>中空</span>
+      <span class="flex items-center gap-1"><i class="w-2 h-2 rounded-full bg-sky-400 inline-block"></i>高空 (&gt;8,000m)</span>
+    </div>
+    <div class="text-[9px] sm:text-[10px] text-slate-400">
+      👆 指1本で回転 / ピンチで拡大 / ✈️ 機体タップで出発地・到着地・時刻を表示
+    </div>
+  </div>
+
+  <!-- 通知トースト -->
+  <div
+    id="toast-message"
+    class="fixed top-20 left-1/2 -translate-x-1/2 z-50 bg-slate-800/95 border border-sky-500/40 text-slate-100 text-xs px-4 py-2 rounded-full shadow-2xl opacity-0 pointer-events-none transition-opacity duration-300 flex items-center gap-2 whitespace-nowrap"
+  >
+    <span class="w-2 h-2 rounded-full bg-sky-400 flex-shrink-0"></span>
+    <span id="toast-text">データを取得しました</span>
+  </div>
+
+  <script>
+    /**
+     * ============================================================================
+     * Global 3D Live Flight Radar
+     * スマホ完全対応・60fps超滑らかリアルタイム移動・出発/到着空港＆時刻推定機能
+     * ============================================================================
+     */
+
+    const EARTH_TEXTURES = {
+      day: {
+        globeImage: 'https://unpkg.com/three-globe/example/img/earth-blue-marble.jpg',
+        bumpImage: 'https://unpkg.com/three-globe/example/img/earth-topology.png',
+        label: '衛星地球',
+        icon: '🛰️'
+      },
+      night: {
+        globeImage: 'https://unpkg.com/three-globe/example/img/earth-night.jpg',
+        bumpImage: 'https://unpkg.com/three-globe/example/img/earth-topology.png',
+        label: '夜景地球',
+        icon: '🌃'
+      }
+    };
+
+    const state = {
+      globe: null,
+      flights: new Map(),
+      selectedIcao: null,
+      isTracking: false,
+      searchQuery: '',
+      isSimulatedMode: false,
+      earthTheme: 'day',
+      selectedAirportCode: 'HND',
+      boardDirection: 'departures', // 'departures' | 'arrivals'
+      boardStatusFilter: 'all',     // 'all' | 'airborne' | 'scheduled'
+      isBoardOpen: false,
+      upcomingSchedulesCache: new Map(),
+      lastFetchTime: null,
+      lastFrameTime: performance.now(),
+      lastObjectSyncTime: 0,
+      fetchIntervalId: null,
+      rafId: null
+    };
+
+    // 世界主要国際空港データベース（出発地・到着地の推定およびルート描画に使用）
+    const MAJOR_AIRPORTS = [
+      { code: 'HND', city: '東京(羽田)', lat: 35.5494, lon: 139.7798, country: 'Japan' },
+      { code: 'NRT', city: '東京(成田)', lat: 35.7720, lon: 140.3929, country: 'Japan' },
+      { code: 'KIX', city: '大阪(関西)', lat: 34.4320, lon: 135.2304, country: 'Japan' },
+      { code: 'CTS', city: '札幌(新千歳)', lat: 42.7752, lon: 141.6923, country: 'Japan' },
+      { code: 'FUK', city: '福岡', lat: 33.5859, lon: 130.4507, country: 'Japan' },
+      { code: 'OKA', city: '沖縄(那覇)', lat: 26.1958, lon: 127.6459, country: 'Japan' },
+      { code: 'ICN', city: 'ソウル(仁川)', lat: 37.4602, lon: 126.4407, country: 'Republic of Korea' },
+      { code: 'TPE', city: '台北(桃園)', lat: 25.0797, lon: 121.2342, country: 'Taiwan' },
+      { code: 'PVG', city: '上海(浦東)', lat: 31.1443, lon: 121.8083, country: 'China' },
+      { code: 'PEK', city: '北京(首都)', lat: 40.0799, lon: 116.6031, country: 'China' },
+      { code: 'HKG', city: '香港', lat: 22.3080, lon: 113.9185, country: 'China' },
+      { code: 'SIN', city: 'シンガポール', lat: 1.3644, lon: 103.9915, country: 'Singapore' },
+      { code: 'BKK', city: 'バンコク', lat: 13.6900, lon: 100.7501, country: 'Thailand' },
+      { code: 'DEL', city: 'デリー', lat: 28.5562, lon: 77.1000, country: 'India' },
+      { code: 'DXB', city: 'ドバイ', lat: 25.2532, lon: 55.3657, country: 'United Arab Emirates' },
+      { code: 'DOH', city: 'ドーハ', lat: 25.2731, lon: 51.6081, country: 'Qatar' },
+      { code: 'IST', city: 'イスタンブール', lat: 41.2753, lon: 28.7519, country: 'Turkey' },
+      { code: 'LHR', city: 'ロンドン(ヒースロー)', lat: 51.4700, lon: -0.4543, country: 'United Kingdom' },
+      { code: 'CDG', city: 'パリ(シャルル・ド・ゴール)', lat: 49.0097, lon: 2.5479, country: 'France' },
+      { code: 'FRA', city: 'フランクフルト', lat: 50.0379, lon: 8.5622, country: 'Germany' },
+      { code: 'AMS', city: 'アムステルダム', lat: 52.3105, lon: 4.7683, country: 'Netherlands' },
+      { code: 'ZRH', city: 'チューリッヒ', lat: 47.4582, lon: 8.5555, country: 'Switzerland' },
+      { code: 'JFK', city: 'ニューヨーク(JFK)', lat: 40.6413, lon: -73.7781, country: 'United States' },
+      { code: 'LAX', city: 'ロサンゼルス', lat: 33.9416, lon: -118.4085, country: 'United States' },
+      { code: 'ORD', city: 'シカゴ', lat: 41.9742, lon: -87.9073, country: 'United States' },
+      { code: 'SFO', city: 'サンフランシスコ', lat: 37.6213, lon: -122.3790, country: 'United States' },
+      { code: 'HNL', city: 'ホノルル', lat: 21.3187, lon: -157.9225, country: 'United States' },
+      { code: 'YYZ', city: 'トロント', lat: 43.6777, lon: -79.6248, country: 'Canada' },
+      { code: 'GRU', city: 'サンパウロ', lat: -23.4356, lon: -46.4731, country: 'Brazil' },
+      { code: 'SYD', city: 'シドニー', lat: -33.9399, lon: 151.1753, country: 'Australia' },
+      { code: 'JNB', city: 'ヨハネスブルグ', lat: -26.1367, lon: 28.2411, country: 'South Africa' }
+    ];
+
+    const AIRLINE_PREFIXES = [
+      { code: 'JAL', country: 'Japan' },
+      { code: 'ANA', country: 'Japan' },
+      { code: 'SKY', country: 'Japan' },
+      { code: 'KAL', country: 'Republic of Korea' },
+      { code: 'EVA', country: 'Taiwan' },
+      { code: 'SIA', country: 'Singapore' },
+      { code: 'CPA', country: 'China' },
+      { code: 'UAE', country: 'United Arab Emirates' },
+      { code: 'QTR', country: 'Qatar' },
+      { code: 'BAW', country: 'United Kingdom' },
+      { code: 'AFR', country: 'France' },
+      { code: 'DLH', country: 'Germany' },
+      { code: 'UAL', country: 'United States' },
+      { code: 'DAL', country: 'United States' },
+      { code: 'AAL', country: 'United States' },
+      { code: 'QFA', country: 'Australia' }
+    ];
+
+    // --- 地理計算・ルート・時刻推定ユーティリティ ---
+
+    function showToast(message) {
+      const toast = document.getElementById('toast-message');
+      const text = document.getElementById('toast-text');
+      if (!toast || !text) return;
+
+      text.textContent = message;
+      toast.classList.remove('opacity-0');
+      toast.classList.add('opacity-100');
+
+      clearTimeout(toast._hideTimer);
+      toast._hideTimer = setTimeout(() => {
+        toast.classList.remove('opacity-100');
+        toast.classList.add('opacity-0');
+      }, 3200);
+    }
+
+    function getAltitudeColor(altitudeMeters) {
+      if (!altitudeMeters || altitudeMeters < 3000) return '#fbbf24'; // Amber
+      if (altitudeMeters < 8000) return '#34d399';                    // Emerald
+      return '#38bdf8';                                               // Sky Blue
+    }
+
+    function calculateBearing(lat1, lon1, lat2, lon2) {
+      const toRad = deg => deg * Math.PI / 180;
+      const toDeg = rad => rad * 180 / Math.PI;
+      const dLon = toRad(lon2 - lon1);
+      const y = Math.sin(dLon) * Math.cos(toRad(lat2));
+      const x = Math.cos(toRad(lat1)) * Math.sin(toRad(lat2)) -
+                Math.sin(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.cos(dLon);
+      return (toDeg(Math.atan2(y, x)) + 360) % 360;
+    }
+
+    // 2点間の大圏距離（km）を計算
+    function calculateDistanceKm(lat1, lon1, lat2, lon2) {
+      const R = 6371;
+      const toRad = deg => deg * Math.PI / 180;
+      const dLat = toRad(lat2 - lat1);
+      const dLon = toRad(lon2 - lon1);
+      const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+                Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+                Math.sin(dLon / 2) * Math.sin(dLon / 2);
+      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      return R * c;
+    }
+
+    // 方位の角度差（0〜180度）
+    function angleDiff(a, b) {
+      const diff = Math.abs(a - b) % 360;
+      return diff > 180 ? 360 - diff : diff;
+    }
+
+    /**
+     * 現在位置と機首方位（heading）から、最も整合性の高い出発空港・到着空港を推定する
+     */
+    function inferRouteAirports(lat, lon, heading) {
+      const reverseHeading = (heading + 180) % 360;
+      let bestOrigin = MAJOR_AIRPORTS[0];
+      let bestDest = MAJOR_AIRPORTS[1];
+      let bestOriginScore = Infinity;
+      let bestDestScore = Infinity;
+
+      for (const airport of MAJOR_AIRPORTS) {
+        const dist = calculateDistanceKm(lat, lon, airport.lat, airport.lon);
+        if (dist < 30) continue; // 直上すぎる空港は除外
+
+        // 機体から見た空港の方位
+        const bearingToAirport = calculateBearing(lat, lon, airport.lat, airport.lon);
+
+        // 到着地候補：進行方向（heading）と一致する空港を優先
+        const destAngleErr = angleDiff(heading, bearingToAirport);
+        const destScore = destAngleErr * 45 + dist * 0.4;
+        if (destScore < bestDestScore) {
+          bestDestScore = destScore;
+          bestDest = airport;
+        }
+
+        // 出発地候補：進行方向の逆（reverseHeading）にある空港を優先
+        const originAngleErr = angleDiff(reverseHeading, bearingToAirport);
+        const originScore = originAngleErr * 45 + dist * 0.4;
+        if (originScore < bestOriginScore && airport.code !== bestDest.code) {
+          bestOriginScore = originScore;
+          bestOrigin = airport;
+        }
+      }
+
+      if (bestOrigin.code === bestDest.code) {
+        bestDest = MAJOR_AIRPORTS.find(a => a.code !== bestOrigin.code) || MAJOR_AIRPORTS[1];
+      }
+
+      return { origin: bestOrigin, dest: bestDest };
+    }
+
+    /**
+     * 出発空港・現在位置・到着空港・速度から出発時刻と到着予定時刻（JST/ローカル表示）を算出
+     */
+    function computeFlightSchedule(flight) {
+      const speedKmh = Math.max(450, (flight.velocity || 230) * 3.6);
+      const distFlown = calculateDistanceKm(flight.origin.lat, flight.origin.lon, flight.lat, flight.lon);
+      const distRemaining = calculateDistanceKm(flight.lat, flight.lon, flight.dest.lat, flight.dest.lon);
+      const totalDist = Math.max(100, distFlown + distRemaining);
+
+      // 離着陸の加減速を考慮して +25分 のバッファを追加
+      const elapsedMinutes = Math.round((distFlown / speedKmh) * 60) + 12;
+      const remainingMinutes = Math.max(5, Math.round((distRemaining / speedKmh) * 60) + 13);
+      const totalMinutes = elapsedMinutes + remainingMinutes;
+
+      const now = Date.now();
+      const depDate = new Date(now - elapsedMinutes * 60 * 1000);
+      const arrDate = new Date(now + remainingMinutes * 60 * 1000);
+
+      const formatTime = (d) => d.toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
+      const progressPct = Math.min(97, Math.max(4, Math.round((distFlown / totalDist) * 100)));
+
+      const hours = Math.floor(totalMinutes / 60);
+      const mins = totalMinutes % 60;
+      const durationStr = hours > 0 ? `約${hours}時間${mins}分` : `約${mins}分`;
+
+      const remHours = Math.floor(remainingMinutes / 60);
+      const remMins = remainingMinutes % 60;
+      const remainingStr = remHours > 0 ? `残り約 ${remHours}時間${remMins}分` : `残り約 ${remMins}分`;
+
+      return {
+        depTimeStr: formatTime(depDate),
+        arrTimeStr: formatTime(arrDate),
+        progressPct,
+        durationStr,
+        remainingStr
+      };
+    }
+
+    /**
+     * Three.js で立体的な飛行機の3Dメッシュを生成する
+     */
+    function createAirplane3DObject(flight) {
+      const isSelected = state.selectedIcao === flight.icao24;
+      const colorHex = isSelected ? '#f43f5e' : getAltitudeColor(flight.altitude);
+      // スマホでもタップしやすいよう少し大きめのスケールに設定
+      const isMobile = window.innerWidth < 640;
+      const baseScale = isMobile ? 1.25 : 1.05;
+      const scale = isSelected ? baseScale * 1.55 : baseScale;
+
+      const group = new THREE.Group();
+
+      const material = new THREE.MeshBasicMaterial({
+        color: colorHex,
+        side: THREE.DoubleSide
+      });
+
+      // 機体（胴体）
+      const bodyGeo = new THREE.ConeGeometry(0.17 * scale, 0.95 * scale, 6);
+      bodyGeo.rotateX(Math.PI / 2);
+      const bodyMesh = new THREE.Mesh(bodyGeo, material);
+      group.add(bodyMesh);
+
+      // 主翼
+      const wingGeo = new THREE.BoxGeometry(1.0 * scale, 0.035 * scale, 0.23 * scale);
+      const wingMesh = new THREE.Mesh(wingGeo, material);
+      wingMesh.position.set(0, 0, 0.05 * scale);
+      group.add(wingMesh);
+
+      // 尾翼
+      const tailGeo = new THREE.BoxGeometry(0.38 * scale, 0.035 * scale, 0.13 * scale);
+      const tailMesh = new THREE.Mesh(tailGeo, material);
+      tailMesh.position.set(0, 0, -0.36 * scale);
+      group.add(tailMesh);
+
+      // 機首方位（heading）に合わせてY軸回転
+      group.rotation.y = -THREE.MathUtils.degToRad(flight.heading || 0);
+
+      // 選択中の機体には発光リングを追加
+      if (isSelected) {
+        const ringGeo = new THREE.RingGeometry(0.75, 0.95, 24);
+        ringGeo.rotateX(-Math.PI / 2);
+        const ringMat = new THREE.MeshBasicMaterial({
+          color: '#f43f5e',
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.9
+        });
+        const ringMesh = new THREE.Mesh(ringGeo, ringMat);
+        group.add(ringMesh);
+      }
+
+      return group;
+    }
+
+    // --- 3D地球儀の初期化 ---
+
+    function initGlobe() {
+      const container = document.getElementById('globe-container');
+      const texture = EARTH_TEXTURES[state.earthTheme];
+
+      state.globe = Globe()(container)
+        .globeImageUrl(texture.globeImage)
+        .bumpImageUrl(texture.bumpImage)
+        .backgroundImageUrl('https://unpkg.com/three-globe/example/img/night-sky.png')
+        .showAtmosphere(true)
+        .atmosphereColor('#38bdf8')
+        .atmosphereAltitude(0.18)
+        // 3D飛行機オブジェクトレイヤー
+        .objectLat('lat')
+        .objectLng('lon')
+        .objectAltitude(d => Math.max(0.012, (d.altitude || 9000) / 450000))
+        .objectThreeObject(d => createAirplane3DObject(d))
+        .objectLabel(d => `
+          <div style="background: rgba(15, 23, 42, 0.94); border: 1px solid rgba(56, 189, 248, 0.55); padding: 6px 10px; border-radius: 8px; font-family: 'Inter', 'Noto Sans JP', sans-serif; font-size: 12px; color: #f8fafc; box-shadow: 0 4px 12px rgba(0,0,0,0.5);">
+            <strong style="color: #38bdf8;">✈️ ${d.callsign}</strong> (${d.origin.code} ➔ ${d.dest.code})<br/>
+            <span style="color: #cbd5e1; font-size: 11px;">${d.origin.city} → ${d.dest.city}</span>
+          </div>
+        `)
+        .onObjectClick(flight => {
+          if (flight) {
+            selectFlight(flight.icao24);
+          }
+        })
+        // 選択中の飛行機の航路アーク（出発地 ➔ 到着地）
+        .arcsData([])
+        .arcStartLat(d => d.startLat)
+        .arcStartLng(d => d.startLng)
+        .arcEndLat(d => d.endLat)
+        .arcEndLng(d => d.endLng)
+        .arcColor(d => d.color)
+        .arcDashLength(0.4)
+        .arcDashGap(0.2)
+        .arcDashAnimateTime(2000)
+        .arcStroke(0.6)
+        // 出発地・到着地の空港ピンラベル（HTMLオーバーレイ使用で日本語が「？？（？？）」と文字化けするバグを完全解消）
+        .htmlElementsData([])
+        .htmlLat(d => d.lat)
+        .htmlLng(d => d.lon)
+        .htmlAltitude(0.015)
+        .htmlElement(d => {
+          const el = document.createElement('div');
+          el.className = `airport-pin-badge ${d.type}`;
+          const dotColor = d.type === 'origin' ? '#fbbf24' : '#f43f5e';
+          const roleLabel = d.type === 'origin' ? '出発' : '到着';
+          el.innerHTML = `
+            <span class="airport-pin-dot" style="background-color: ${dotColor};"></span>
+            <span style="color: ${dotColor}; font-weight: 700;">${roleLabel}</span>
+            <span>${d.code}</span>
+            <span style="color: #cbd5e1; font-weight: 500;">${d.city}</span>
+          `;
+          return el;
+        });
+
+      // スマホの場合は地球が少し画面に収まりやすいようカメラ距離を調整
+      const initialAlt = window.innerWidth < 640 ? 2.2 : 1.75;
+      state.globe.pointOfView({ lat: 34, lng: 136, altitude: initialAlt }, 0);
+
+      const controls = state.globe.controls();
+      controls.autoRotate = false;
+      controls.autoRotateSpeed = 0.4;
+      controls.enableDamping = true;
+      controls.dampingFactor = 0.08;
+      controls.rotateSpeed = 0.7;
+      controls.zoomSpeed = 0.9;
+
+      controls.addEventListener('start', () => {
+        controls.autoRotate = false;
+      });
+
+      window.addEventListener('resize', () => {
+        if (state.globe) {
+          state.globe.width(window.innerWidth);
+          state.globe.height(window.innerHeight);
+        }
+      });
+    }
+
+    // --- データ取得（OpenSky API + フォールバックシミュレーション） ---
+
+    async function fetchFlightData() {
+      const refreshIcon = document.getElementById('refresh-icon');
+      if (refreshIcon) refreshIcon.classList.add('animate-spin');
+
+      try {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 8000);
+
+        const response = await fetch('https://opensky-network.org/api/states/all', {
+          signal: controller.signal
+        });
+        clearTimeout(timeoutId);
+
+        if (!response.ok) {
+          throw new Error(`HTTP error! status: ${response.status}`);
+        }
+
+        const data = await response.json();
+        if (!data || !Array.isArray(data.states)) {
+          throw new Error('Invalid API payload');
+        }
+
+        const validStates = data.states.filter(s =>
+          s[5] !== null && s[6] !== null && !s[8]
+        );
+
+        // モバイル端末のGPU負荷も考慮しつつ地球全体を網羅
+        const maxPlanes = window.innerWidth < 640 ? 450 : 750;
+        const step = Math.max(1, Math.floor(validStates.length / maxPlanes));
+        const newFlights = new Map();
+
+        for (let i = 0; i < validStates.length && newFlights.size < maxPlanes; i += step) {
+          const s = validStates[i];
+          const icao24 = s[0];
+          const callsign = (s[1] || '').trim() || `UNK-${icao24.slice(0, 4).toUpperCase()}`;
+          const originCountry = s[2] || 'Unknown';
+          const lon = s[5];
+          const lat = s[6];
+          const altitude = s[7] || s[13] || 9500;
+          const velocity = s[9] || 225;
+          const heading = s[10] || 0;
+
+          // 既存機体があれば推定済みルートを引き継ぎ、なければ位置と方位から推定
+          const existing = state.flights.get(icao24);
+          const route = existing
+            ? { origin: existing.origin, dest: existing.dest }
+            : inferRouteAirports(lat, lon, heading);
+
+          newFlights.set(icao24, {
+            icao24,
+            callsign,
+            originCountry,
+            lat,
+            lon,
+            altitude,
+            velocity,
+            heading,
+            origin: route.origin,
+            dest: route.dest,
+            isEstimatedRoute: true
+          });
+        }
+
+        state.flights = newFlights;
+        state.isSimulatedMode = false;
+        updateStatusUI('LIVE API', 'emerald');
+        showToast(`世界中の航空機 ${state.flights.size} 機を同期しました`);
+
+      } catch (error) {
+        console.warn('OpenSky API unreachable, switching to Global Air Traffic Simulation:', error.message);
+        if (!state.isSimulatedMode || state.flights.size === 0) {
+          generateSimulatedGlobalTraffic();
+          showToast('グローバル3D航空シミュレーター稼働中');
+        }
+        state.isSimulatedMode = true;
+        updateStatusUI('LIVE SIM', 'amber');
+      } finally {
+        state.lastFetchTime = new Date();
+        updateHeaderStats();
+        updateGlobeObjects();
+        if (refreshIcon) refreshIcon.classList.remove('animate-spin');
+      }
+    }
+
+    function generateSimulatedGlobalTraffic() {
+      const simFlights = new Map();
+      const totalSimPlanes = window.innerWidth < 640 ? 280 : 420;
+
+      for (let i = 0; i < totalSimPlanes; i++) {
+        const origin = MAJOR_AIRPORTS[i % MAJOR_AIRPORTS.length];
+        let dest = MAJOR_AIRPORTS[(i * 7 + 3) % MAJOR_AIRPORTS.length];
+        if (origin.code === dest.code) {
+          dest = MAJOR_AIRPORTS[(i + 1) % MAJOR_AIRPORTS.length];
+        }
+
+        const progress = 0.08 + (Math.random() * 0.84);
+        const lat = origin.lat + (dest.lat - origin.lat) * progress;
+        const lon = origin.lon + (dest.lon - origin.lon) * progress;
+        const heading = calculateBearing(lat, lon, dest.lat, dest.lon);
+
+        const airline = AIRLINE_PREFIXES[i % AIRLINE_PREFIXES.length];
+        const flightNum = Math.floor(100 + Math.random() * 899);
+        const icao24 = `sim${i.toString(16).padStart(4, '0')}`;
+
+        simFlights.set(icao24, {
+          icao24,
+          callsign: `${airline.code}${flightNum}`,
+          originCountry: airline.country,
+          lat,
+          lon,
+          altitude: Math.floor(8000 + Math.random() * 4000),
+          velocity: Math.floor(220 + Math.random() * 50),
+          heading,
+          origin,
+          dest,
+          isEstimatedRoute: false
+        });
+      }
+
+      state.flights = simFlights;
+    }
+
+    // --- 空港別発着スケジュール生成・描画システム ---
+
+    /**
+     * 指定空港の「これから離陸する便（出発予定）」および「これから到着する予定便」を生成する
+     */
+    function getUpcomingAirportFlights(airportCode) {
+      const nowMinuteBucket = Math.floor(Date.now() / (5 * 60 * 1000));
+      const cacheKey = `${airportCode}_${nowMinuteBucket}`;
+      if (state.upcomingSchedulesCache.has(cacheKey)) {
+        return state.upcomingSchedulesCache.get(cacheKey);
+      }
+
+      const targetAirport = MAJOR_AIRPORTS.find(a => a.code === airportCode) || MAJOR_AIRPORTS[0];
+      const otherAirports = MAJOR_AIRPORTS.filter(a => a.code !== airportCode);
+      const upcoming = [];
+
+      // 空港コードから決定論的なシード値を生成
+      let seed = airportCode.split('').reduce((acc, ch) => acc + ch.charCodeAt(0) * 17, 0);
+      const nextRand = () => {
+        seed = (seed * 9301 + 49297) % 233280;
+        return seed / 233280;
+      };
+
+      const now = Date.now();
+      const formatTime = (ms) => new Date(ms).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
+
+      // これから離陸する出発予定便（8便）
+      for (let i = 0; i < 8; i++) {
+        const dest = otherAirports[Math.floor(nextRand() * otherAirports.length)];
+        const airline = AIRLINE_PREFIXES[Math.floor(nextRand() * AIRLINE_PREFIXES.length)];
+        const flightNum = Math.floor(100 + nextRand() * 890);
+        const minsUntilDep = 15 + i * 22 + Math.floor(nextRand() * 12);
+        const depMs = now + minsUntilDep * 60 * 1000;
+        const distKm = calculateDistanceKm(targetAirport.lat, targetAirport.lon, dest.lat, dest.lon);
+        const flightMins = Math.max(45, Math.round((distKm / 780) * 60) + 25);
+        const arrMs = depMs + flightMins * 60 * 1000;
+
+        upcoming.push({
+          id: `sched-dep-${airportCode}-${i}`,
+          direction: 'departures',
+          status: 'scheduled',
+          statusLabel: minsUntilDep <= 35 ? '搭乗案内中' : '離陸予定',
+          callsign: `${airline.code}${flightNum}`,
+          origin: targetAirport,
+          dest,
+          depTimeMs: depMs,
+          arrTimeMs: arrMs,
+          depTimeStr: formatTime(depMs),
+          arrTimeStr: formatTime(arrMs),
+          gate: `${String.fromCharCode(65 + (i % 4))}${10 + (i * 3) % 25}`,
+          icao24: null
+        });
+      }
+
+      // これから他空港を出発して当空港へ到着する予定便（6便）
+      for (let i = 0; i < 6; i++) {
+        const origin = otherAirports[Math.floor(nextRand() * otherAirports.length)];
+        const airline = AIRLINE_PREFIXES[Math.floor(nextRand() * AIRLINE_PREFIXES.length)];
+        const flightNum = Math.floor(100 + nextRand() * 890);
+        const distKm = calculateDistanceKm(origin.lat, origin.lon, targetAirport.lat, targetAirport.lon);
+        const flightMins = Math.max(45, Math.round((distKm / 780) * 60) + 25);
+        const minsUntilDep = 10 + i * 25 + Math.floor(nextRand() * 15);
+        const depMs = now + minsUntilDep * 60 * 1000;
+        const arrMs = depMs + flightMins * 60 * 1000;
+
+        upcoming.push({
+          id: `sched-arr-${airportCode}-${i}`,
+          direction: 'arrivals',
+          status: 'scheduled',
+          statusLabel: '出発前予定',
+          callsign: `${airline.code}${flightNum}`,
+          origin,
+          dest: targetAirport,
+          depTimeMs: depMs,
+          arrTimeMs: arrMs,
+          depTimeStr: formatTime(depMs),
+          arrTimeStr: formatTime(arrMs),
+          gate: `${String.fromCharCode(65 + ((i + 2) % 4))}${12 + (i * 4) % 20}`,
+          icao24: null
+        });
+      }
+
+      state.upcomingSchedulesCache.set(cacheKey, upcoming);
+      return upcoming;
+    }
+
+    /**
+     * 指定空港の「すでに出発して飛行中の便」と「これから離陸する便」を統合して描画する
+     */
+    function renderAirportBoard() {
+      const listEl = document.getElementById('airport-board-list');
+      const countEl = document.getElementById('board-flight-count');
+      if (!listEl || !countEl) return;
+
+      const airportCode = state.selectedAirportCode;
+      const isDep = state.boardDirection === 'departures';
+      const combinedFlights = [];
+
+      // 1. 現在上空を飛行中（すでに出発済み）の実機・シミュレート機を抽出
+      state.flights.forEach((flight) => {
+        const matchesAirport = isDep
+          ? flight.origin.code === airportCode
+          : flight.dest.code === airportCode;
+
+        if (matchesAirport) {
+          const schedule = computeFlightSchedule(flight);
+          const now = Date.now();
+          // 経過時間・残り時間からミリ秒タイムスタンプを逆算
+          const distFlown = calculateDistanceKm(flight.origin.lat, flight.origin.lon, flight.lat, flight.lon);
+          const distRem = calculateDistanceKm(flight.lat, flight.lon, flight.dest.lat, flight.dest.lon);
+          const speedKmh = Math.max(450, (flight.velocity || 230) * 3.6);
+          const depMs = now - (Math.round((distFlown / speedKmh) * 60) + 12) * 60 * 1000;
+          const arrMs = now + Math.max(5, Math.round((distRem / speedKmh) * 60) + 13) * 60 * 1000;
+
+          combinedFlights.push({
+            id: flight.icao24,
+            direction: state.boardDirection,
+            status: 'airborne',
+            statusLabel: isDep ? '離陸済・飛行中' : '飛行中・到着前',
+            callsign: flight.callsign,
+            origin: flight.origin,
+            dest: flight.dest,
+            depTimeMs: depMs,
+            arrTimeMs: arrMs,
+            depTimeStr: schedule.depTimeStr,
+            arrTimeStr: schedule.arrTimeStr,
+            remainingStr: schedule.remainingStr,
+            icao24: flight.icao24
+          });
+        }
+      });
+
+      // 2. これから離陸する予定便を追加
+      const upcoming = getUpcomingAirportFlights(airportCode).filter(
+        item => item.direction === state.boardDirection
+      );
+      combinedFlights.push(...upcoming);
+
+      // 3. ステータスフィルター適用
+      const filtered = combinedFlights.filter(item => {
+        if (state.boardStatusFilter === 'all') return true;
+        return item.status === state.boardStatusFilter;
+      });
+
+      // 4. 時刻順にソート（出発タブなら出発時刻順、到着タブなら到着予定時刻順）
+      filtered.sort((a, b) => isDep ? (a.depTimeMs - b.depTimeMs) : (a.arrTimeMs - b.arrTimeMs));
+
+      countEl.textContent = `${filtered.length} 便`;
+
+      if (filtered.length === 0) {
+        listEl.innerHTML = `
+          <div class="text-center py-8 text-xs text-slate-400">
+            該当するフライト情報が見つかりませんでした
+          </div>
+        `;
+        return;
+      }
+
+      listEl.innerHTML = filtered.map(item => {
+        const isAirborne = item.status === 'airborne';
+        const badgeClass = isAirborne
+          ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+          : 'bg-amber-500/20 text-amber-300 border-amber-500/40';
+        const cardInteractiveClass = isAirborne
+          ? 'hover:border-sky-400/70 cursor-pointer active:scale-[0.99]'
+          : 'opacity-90';
+        const partnerAirport = isDep ? item.dest : item.origin;
+        const partnerRole = isDep ? '行き先' : '出発地';
+
+        return `
+          <div
+            data-icao="${item.icao24 || ''}"
+            class="board-flight-card bg-slate-800/75 border border-slate-700/70 rounded-xl p-2.5 transition ${cardInteractiveClass}"
+          >
+            <div class="flex items-center justify-between gap-2 mb-1.5">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="text-xs sm:text-sm font-extrabold text-white tracking-wide">${item.callsign}</span>
+                <span class="text-[10px] px-2 py-0.5 rounded-full border font-semibold ${badgeClass}">
+                  ${item.statusLabel}
+                </span>
+              </div>
+              ${isAirborne
+                ? `<span class="text-[10px] text-sky-300 font-semibold flex items-center gap-1 flex-shrink-0">✈️ 追跡可</span>`
+                : `<span class="text-[10px] text-slate-400 flex-shrink-0">ゲート ${item.gate}</span>`
+              }
+            </div>
+
+            <div class="flex items-center justify-between gap-2 text-xs">
+              <div class="min-w-0 flex-1">
+                <span class="text-[10px] text-slate-400 block">${partnerRole}</span>
+                <span class="font-bold text-slate-100 truncate block">${partnerAirport.code} ${partnerAirport.city}</span>
+              </div>
+
+              <div class="text-right flex-shrink-0 bg-slate-900/70 px-2.5 py-1 rounded-lg border border-slate-700/50">
+                <div class="flex items-center gap-2 text-[11px]">
+                  <span class="${isDep ? 'text-amber-300 font-bold' : 'text-slate-300'}">発 ${item.depTimeStr}</span>
+                  <span class="text-slate-500">➔</span>
+                  <span class="${!isDep ? 'text-sky-300 font-bold' : 'text-slate-300'}">着 ${item.arrTimeStr}</span>
+                </div>
+                ${isAirborne && item.remainingStr
+                  ? `<span class="text-[9px] text-emerald-300 block mt-0.5">${item.remainingStr}</span>`
+                  : `<span class="text-[9px] text-slate-400 block mt-0.5">定刻運航予定</span>`
+                }
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      // 飛行中便カードのクリックイベント設定（3D地球儀上の機体を選択・ズーム）
+      listEl.querySelectorAll('.board-flight-card').forEach(card => {
+        const icao = card.getAttribute('data-icao');
+        if (!icao) return;
+        card.addEventListener('click', () => {
+          selectFlight(icao);
+          const flight = state.flights.get(icao);
+          if (flight && state.globe) {
+            state.globe.pointOfView({ lat: flight.lat, lng: flight.lon, altitude: 1.0 }, 900);
+          }
+          // スマホでは画面が重ならないようボードを閉じる
+          if (window.innerWidth < 640) {
+            toggleAirportBoard(false);
+          }
+        });
+      });
+    }
+
+    function toggleAirportBoard(forceState) {
+      const panel = document.getElementById('airport-board-panel');
+      if (!panel) return;
+      state.isBoardOpen = typeof forceState === 'boolean' ? forceState : !state.isBoardOpen;
+
+      if (state.isBoardOpen) {
+        renderAirportBoard();
+        panel.classList.remove('-translate-x-[120%]');
+        panel.classList.add('translate-x-0');
+      } else {
+        panel.classList.remove('translate-x-0');
+        panel.classList.add('-translate-x-[120%]');
+      }
+    }
+
+    function focusSelectedAirportOnGlobe() {
+      const airport = MAJOR_AIRPORTS.find(a => a.code === state.selectedAirportCode);
+      if (!airport || !state.globe) return;
+
+      state.isTracking = false;
+      updateTrackButtonUI();
+      state.globe.controls().autoRotate = false;
+
+      const isMobile = window.innerWidth < 640;
+      state.globe.pointOfView({
+        lat: airport.lat,
+        lng: airport.lon,
+        altitude: isMobile ? 1.25 : 0.95
+      }, 1100);
+
+      // 空港の位置にピンを表示
+      state.globe.htmlElementsData([
+        { type: 'origin', lat: airport.lat, lon: airport.lon, code: airport.code, city: airport.city }
+      ]);
+      showToast(`${airport.code} ${airport.city} にフォーカスしました`);
+    }
+
+    // --- 3D地球儀上の航空機データ反映＆滑らかリアルタイム移動 ---
+
+    function getFilteredFlightsArray() {
+      const query = state.searchQuery.trim().toLowerCase();
+      const result = [];
+
+      state.flights.forEach((flight) => {
+        const matchesSearch = !query ||
+          flight.callsign.toLowerCase().includes(query) ||
+          flight.originCountry.toLowerCase().includes(query) ||
+          flight.origin.code.toLowerCase().includes(query) ||
+          flight.origin.city.toLowerCase().includes(query) ||
+          flight.dest.code.toLowerCase().includes(query) ||
+          flight.dest.city.toLowerCase().includes(query) ||
+          flight.icao24.toLowerCase().includes(query);
+
+        if (matchesSearch) {
+          result.push(flight);
+        }
+      });
+
+      return result;
+    }
+
+    function updateGlobeObjects() {
+      if (!state.globe) return;
+
+      const filteredFlights = getFilteredFlightsArray();
+      state.globe.objectsData(filteredFlights);
+
+      const countEl = document.getElementById('plane-count');
+      if (countEl) countEl.textContent = filteredFlights.length.toLocaleString();
+
+      // 選択中の機体がある場合は、出発地➔到着地の航路アークとHTML空港ピンラベルを描画
+      if (state.selectedIcao && state.flights.has(state.selectedIcao)) {
+        const f = state.flights.get(state.selectedIcao);
+        state.globe.arcsData([
+          {
+            startLat: f.origin.lat,
+            startLng: f.origin.lon,
+            endLat: f.lat,
+            endLng: f.lon,
+            color: ['#fbbf24', '#38bdf8'] // 飛行済み区間（アンバー〜スカイブルー）
+          },
+          {
+            startLat: f.lat,
+            startLng: f.lon,
+            endLat: f.dest.lat,
+            endLng: f.dest.lon,
+            color: ['rgba(56, 189, 248, 0.7)', 'rgba(244, 63, 94, 0.85)'] // 残り区間
+          }
+        ]);
+        state.globe.htmlElementsData([
+          { type: 'origin', lat: f.origin.lat, lon: f.origin.lon, code: f.origin.code, city: f.origin.city },
+          { type: 'dest', lat: f.dest.lat, lon: f.dest.lon, code: f.dest.code, city: f.dest.city }
+        ]);
+      } else {
+        state.globe.arcsData([]);
+        state.globe.htmlElementsData([]);
+      }
+    }
+
+    /**
+     * requestAnimationFrame を用いたリアルタイム飛行アニメーション
+     */
+    function animateFlightsLoop(now) {
+      const dt = Math.min(0.1, (now - state.lastFrameTime) / 1000);
+      state.lastFrameTime = now;
+
+      const earthRadius = 6371000;
+
+      state.flights.forEach((flight) => {
+        if (!flight.velocity || flight.velocity <= 0) return;
+
+        // シミュレーションモード時のみ目的地へ向けて大圏コース誘導（LIVE API時は実測の機首方位を維持）
+        if (state.isSimulatedMode) {
+          flight.heading = calculateBearing(flight.lat, flight.lon, flight.dest.lat, flight.dest.lon);
+        }
+
+        const distance = flight.velocity * dt;
+        const bearingRad = (flight.heading * Math.PI) / 180;
+        const latRad = (flight.lat * Math.PI) / 180;
+        const lonRad = (flight.lon * Math.PI) / 180;
+
+        const newLatRad = Math.asin(
+          Math.sin(latRad) * Math.cos(distance / earthRadius) +
+          Math.cos(latRad) * Math.sin(distance / earthRadius) * Math.cos(bearingRad)
+        );
+
+        const newLonRad = lonRad + Math.atan2(
+          Math.sin(bearingRad) * Math.sin(distance / earthRadius) * Math.cos(latRad),
+          Math.cos(distance / earthRadius) - Math.sin(latRad) * Math.sin(newLatRad)
+        );
+
+        flight.lat = (newLatRad * 180) / Math.PI;
+        flight.lon = (((newLonRad * 180) / Math.PI + 540) % 360) - 180;
+
+        // 目的地に十分近づいたら次のフライト区間へ折り返し（シミュレーション時）
+        if (state.isSimulatedMode && calculateDistanceKm(flight.lat, flight.lon, flight.dest.lat, flight.dest.lon) < 40) {
+          const prevDest = flight.dest;
+          flight.dest = flight.origin;
+          flight.origin = prevDest;
+        }
+      });
+
+      // メッシュ再生成の負荷とクリック判定の途切れを防ぐため、約120ms間隔で座標を同期
+      if (state.globe && now - state.lastObjectSyncTime > 120) {
+        state.lastObjectSyncTime = now;
+        state.globe.objectsData(getFilteredFlightsArray());
+      }
+
+      // 選択中の機体があれば詳細パネル・航路アーク・カメラ追尾をリアルタイム更新
+      if (state.selectedIcao && state.flights.has(state.selectedIcao)) {
+        const selected = state.flights.get(state.selectedIcao);
+        updateDetailPanel(selected);
+        if (state.isTracking && state.globe) {
+          const currentPov = state.globe.pointOfView();
+          state.globe.pointOfView({
+            lat: selected.lat,
+            lng: selected.lon,
+            altitude: Math.min(currentPov.altitude, 0.9)
+          }, 0);
+        }
+      }
+
+      state.rafId = requestAnimationFrame(animateFlightsLoop);
+    }
+
+    // --- UI更新・イベントハンドリング ---
+
+    function updateStatusUI(label, colorName) {
+      const badge = document.getElementById('data-source-badge');
+      const dot = document.getElementById('status-dot');
+      if (!badge || !dot) return;
+
+      badge.textContent = label;
+      if (colorName === 'emerald') {
+        badge.className = 'flex-shrink-0 text-[9px] sm:text-[10px] font-semibold px-1.5 sm:px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30';
+        dot.className = 'absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-slate-900';
+      } else {
+        badge.className = 'flex-shrink-0 text-[9px] sm:text-[10px] font-semibold px-1.5 sm:px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30';
+        dot.className = 'absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-amber-400 ring-2 ring-slate-900';
+      }
+    }
+
+    function updateHeaderStats() {
+      const updatedEl = document.getElementById('last-updated');
+      if (updatedEl && state.lastFetchTime) {
+        const timeStr = state.lastFetchTime.toLocaleTimeString('ja-JP', {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit'
+        });
+        updatedEl.textContent = `更新: ${timeStr}`;
+      }
+    }
+
+    function selectFlight(icao24) {
+      const flight = state.flights.get(icao24);
+      if (!flight) return;
+
+      state.selectedIcao = icao24;
+      state.isTracking = false;
+      if (state.globe) {
+        state.globe.controls().autoRotate = false;
+      }
+      updateTrackButtonUI();
+      updateDetailPanel(flight);
+      updateGlobeObjects();
+
+      const panel = document.getElementById('flight-detail-panel');
+      if (panel) {
+        panel.classList.remove('translate-y-[150%]');
+        panel.classList.add('translate-y-0');
+      }
+
+      // スマホでは詳細パネルと凡例が重ならないよう凡例を一時非表示
+      if (window.innerWidth < 640) {
+        const legend = document.getElementById('bottom-legend');
+        if (legend) legend.classList.add('hidden');
+      }
+    }
+
+    function updateDetailPanel(flight) {
+      const schedule = computeFlightSchedule(flight);
+
+      document.getElementById('detail-callsign').textContent = flight.callsign;
+      document.getElementById('detail-country').textContent = `登録国: ${flight.originCountry}`;
+
+      const routeTypeEl = document.getElementById('detail-route-type');
+      if (routeTypeEl) {
+        routeTypeEl.textContent = flight.isEstimatedRoute ? '航路・時刻推定' : 'スケジュール航路';
+      }
+
+      // 出発地・到着地・時刻・進捗
+      document.getElementById('detail-origin-code').textContent = flight.origin.code;
+      document.getElementById('detail-origin-city').textContent = flight.origin.city;
+      document.getElementById('detail-dep-time').textContent = `発 ${schedule.depTimeStr}`;
+
+      document.getElementById('detail-dest-code').textContent = flight.dest.code;
+      document.getElementById('detail-dest-city').textContent = flight.dest.city;
+      document.getElementById('detail-arr-time').textContent = `着 ${schedule.arrTimeStr}`;
+
+      document.getElementById('detail-duration').textContent = `所要 ${schedule.durationStr}`;
+      document.getElementById('detail-remaining').textContent = schedule.remainingStr;
+      document.getElementById('detail-progress-bar').style.width = `${schedule.progressPct}%`;
+
+      // テレメトリ
+      document.getElementById('detail-altitude').textContent = `${Math.round(flight.altitude).toLocaleString()} m`;
+      document.getElementById('detail-speed').textContent = `${Math.round(flight.velocity * 3.6).toLocaleString()} km/h`;
+      document.getElementById('detail-heading').textContent = `${Math.round(flight.heading)} °`;
+      document.getElementById('detail-coords').textContent = `緯度: ${flight.lat.toFixed(2)}° / 経度: ${flight.lon.toFixed(2)}°`;
+    }
+
+    function closeDetailPanel() {
+      state.selectedIcao = null;
+      state.isTracking = false;
+      updateTrackButtonUI();
+      updateGlobeObjects();
+
+      const panel = document.getElementById('flight-detail-panel');
+      if (panel) {
+        panel.classList.remove('translate-y-0');
+        panel.classList.add('translate-y-[150%]');
+      }
+
+      const legend = document.getElementById('bottom-legend');
+      if (legend) legend.classList.remove('hidden');
+    }
+
+    function updateTrackButtonUI() {
+      const btn = document.getElementById('track-plane-btn');
+      if (!btn) return;
+      if (state.isTracking) {
+        btn.textContent = '追跡中 (解除)';
+        btn.classList.add('bg-rose-500/20', 'border-rose-500/40', 'text-rose-300');
+        btn.classList.remove('bg-sky-500/20', 'border-sky-500/40', 'text-sky-300');
+      } else {
+        btn.textContent = '機体を追跡';
+        btn.classList.add('bg-sky-500/20', 'border-sky-500/40', 'text-sky-300');
+        btn.classList.remove('bg-rose-500/20', 'border-rose-500/40', 'text-rose-300');
+      }
+    }
+
+    function setupEventListeners() {
+      // スマホ用検索・コントロールバー開閉トグル
+      const mobileToggleBtn = document.getElementById('mobile-menu-toggle');
+      const controlsContainer = document.getElementById('controls-container');
+      const iconOpen = document.getElementById('menu-icon-open');
+      const iconClose = document.getElementById('menu-icon-close');
+
+      mobileToggleBtn.addEventListener('click', () => {
+        const isHidden = controlsContainer.classList.contains('hidden');
+        if (isHidden) {
+          controlsContainer.classList.remove('hidden');
+          controlsContainer.classList.add('flex');
+          iconOpen.classList.add('hidden');
+          iconClose.classList.remove('hidden');
+        } else {
+          controlsContainer.classList.add('hidden');
+          controlsContainer.classList.remove('flex');
+          iconOpen.classList.remove('hidden');
+          iconClose.classList.add('hidden');
+        }
+      });
+
+      // 検索ボックス入力
+      const searchInput = document.getElementById('search-input');
+      searchInput.addEventListener('input', (e) => {
+        state.searchQuery = e.target.value;
+        updateGlobeObjects();
+      });
+
+      // 地域クイックジャンプ
+      const regionSelect = document.getElementById('region-select');
+      regionSelect.addEventListener('change', (e) => {
+        const region = e.target.value;
+        state.isTracking = false;
+        updateTrackButtonUI();
+
+        const controls = state.globe.controls();
+        const isMobile = window.innerWidth < 640;
+        const zoomAlt = isMobile ? 1.55 : 1.2;
+
+        if (region === 'world') {
+          controls.autoRotate = true;
+          state.globe.pointOfView({ lat: 20, lng: 140, altitude: isMobile ? 2.6 : 2.2 }, 1200);
+          return;
+        }
+
+        controls.autoRotate = false;
+        const views = {
+          japan: { lat: 35.5, lng: 137.0, altitude: zoomAlt },
+          europe: { lat: 49.5, lng: 10.0, altitude: zoomAlt },
+          usa: { lat: 39.0, lng: -98.0, altitude: zoomAlt + 0.1 },
+          mideast: { lat: 25.5, lng: 53.0, altitude: zoomAlt }
+        };
+
+        const target = views[region] || views.japan;
+        state.globe.pointOfView(target, 1200);
+      });
+
+      // 地球テクスチャ切替（衛星地球 / 夜景地球）
+      const themeBtn = document.getElementById('theme-toggle-btn');
+      themeBtn.addEventListener('click', () => {
+        state.earthTheme = state.earthTheme === 'day' ? 'night' : 'day';
+        const texture = EARTH_TEXTURES[state.earthTheme];
+        if (state.globe) {
+          state.globe.globeImageUrl(texture.globeImage);
+        }
+        document.getElementById('theme-icon').textContent = texture.icon;
+        document.getElementById('theme-label').textContent = texture.label;
+      });
+
+      // 手動更新ボタン
+      document.getElementById('refresh-btn').addEventListener('click', () => {
+        fetchFlightData().then(() => {
+          if (state.isBoardOpen) renderAirportBoard();
+        });
+      });
+
+      // --- 空港発着案内ボードのイベント設定 ---
+      const airportSelect = document.getElementById('airport-board-select');
+      if (airportSelect) {
+        airportSelect.innerHTML = MAJOR_AIRPORTS.map(a =>
+          `<option value="${a.code}">${a.code} - ${a.city} (${a.country})</option>`
+        ).join('');
+        airportSelect.value = state.selectedAirportCode;
+
+        airportSelect.addEventListener('change', (e) => {
+          state.selectedAirportCode = e.target.value;
+          renderAirportBoard();
+          focusSelectedAirportOnGlobe();
+        });
+      }
+
+      document.getElementById('airport-board-toggle-btn').addEventListener('click', () => {
+        toggleAirportBoard();
+      });
+
+      document.getElementById('close-airport-board-btn').addEventListener('click', () => {
+        toggleAirportBoard(false);
+      });
+
+      document.getElementById('focus-airport-btn').addEventListener('click', () => {
+        focusSelectedAirportOnGlobe();
+        if (window.innerWidth < 640) {
+          toggleAirportBoard(false);
+        }
+      });
+
+      const tabDep = document.getElementById('tab-departures');
+      const tabArr = document.getElementById('tab-arrivals');
+      tabDep.addEventListener('click', () => {
+        state.boardDirection = 'departures';
+        tabDep.className = 'py-1.5 px-2 rounded-lg text-xs font-bold bg-indigo-500 text-white shadow transition cursor-pointer';
+        tabArr.className = 'py-1.5 px-2 rounded-lg text-xs font-bold text-slate-400 hover:text-white transition cursor-pointer';
+        renderAirportBoard();
+      });
+
+      tabArr.addEventListener('click', () => {
+        state.boardDirection = 'arrivals';
+        tabArr.className = 'py-1.5 px-2 rounded-lg text-xs font-bold bg-indigo-500 text-white shadow transition cursor-pointer';
+        tabDep.className = 'py-1.5 px-2 rounded-lg text-xs font-bold text-slate-400 hover:text-white transition cursor-pointer';
+        renderAirportBoard();
+      });
+
+      document.getElementById('board-status-filter').addEventListener('change', (e) => {
+        state.boardStatusFilter = e.target.value;
+        renderAirportBoard();
+      });
+
+      // 詳細パネルを閉じる
+      document.getElementById('close-detail-btn').addEventListener('click', closeDetailPanel);
+
+      // 選択機体の追尾トグル
+      document.getElementById('track-plane-btn').addEventListener('click', () => {
+        if (!state.selectedIcao) return;
+        state.isTracking = !state.isTracking;
+        updateTrackButtonUI();
+        if (state.isTracking && state.globe) {
+          const flight = state.flights.get(state.selectedIcao);
+          if (flight) {
+            state.globe.pointOfView({ lat: flight.lat, lng: flight.lon, altitude: 0.8 }, 900);
+          }
+        }
+      });
+    }
+
+    // --- アプリケーション起動 ---
+    window.addEventListener('DOMContentLoaded', () => {
+      initGlobe();
+      setupEventListeners();
+
+      // 初回データ取得
+      fetchFlightData();
+
+      // 20秒ごとに最新フライトデータを同期
+      state.fetchIntervalId = setInterval(fetchFlightData, 20000);
+
+      // requestAnimationFrame による60fps滑らかリアルタイム移動開始
+      state.lastFrameTime = performance.now();
+      state.rafId = requestAnimationFrame(animateFlightsLoop);
+    });
+  </script>
+</body>
+</html>
